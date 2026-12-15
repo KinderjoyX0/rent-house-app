@@ -1,5 +1,3 @@
-import csv
-import os
 import time
 import random
 from datetime import date, timedelta
@@ -15,9 +13,6 @@ DB_CONFIG = {
 }
 
 BATCH_SIZE = 10000
-STANDARD_PASSWORD = "Password123!"
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-CSV_OUTPUT_PATH = os.path.join(SCRIPT_DIR, "jmeter_users.csv")
 
 
 def chunked_insert(cursor, sql, rows, batch_size=BATCH_SIZE):
@@ -36,28 +31,21 @@ def main():
     cursor.execute("SET unique_checks = 0;")
     cursor.execute("SET foreign_key_checks = 0;")
 
-    # Bersihkan hanya data hasil generator lama (ID >= 100001), pertahankan 02_seed_sample.sql
-    print("[0/7] Membersihkan sisa data generator lama (ID >= 100001)...")
-    cleanup_queries = [
-        "DELETE FROM ulasan WHERE id_ulasan >= 'REV-100001';",
-        "DELETE FROM pembayaran WHERE id_pembayaran >= 'PAY-1000001';",
-        "DELETE FROM penyewaan WHERE id_penyewaan >= 'SEWA-100001';",
-        "DELETE FROM fasilitas_kamar WHERE id_unit >= 'UNT-100001';",
-        "DELETE FROM unit_kamar WHERE id_unit >= 'UNT-100001';",
-        "DELETE FROM properti WHERE id_properti >= 'PRP-100001';",
-        "DELETE FROM penyewa WHERE id_penyewa >= 'PGN-100001';",
-        "DELETE FROM pemilik WHERE id_pemilik >= 'PGN-100001';",
-        "DELETE FROM fasilitas WHERE id_fasilitas >= 'FAS-100001';",
-        "DELETE FROM pengguna WHERE id_pengguna >= 'PGN-100001';",
-    ]
-    for q in cleanup_queries:
-        cursor.execute(q)
+    # Bersihkan sisa data dari percobaan sebelumnya (urutan anak ke induk)
+    for tbl in [
+        "ulasan", "pembayaran", "penyewaan", "fasilitas_kamar",
+        "unit_kamar", "properti", "penyewa", "pemilik", "fasilitas", "pengguna"
+    ]:
+        cursor.execute(f"DELETE FROM {tbl};")
     conn.commit()
 
-    # Hash bcrypt asli untuk password standar JMeter ("Password123!")
-    pw_hash = bcrypt.hashpw(STANDARD_PASSWORD.encode("utf-8"), bcrypt.gensalt(rounds=10)).decode("utf-8")
+    # Hash bcrypt asli untuk 3 akun uji utama & hash default untuk user lainnya
+    pw_admin = bcrypt.hashpw(b"admin123", bcrypt.gensalt(rounds=10)).decode("utf-8")
+    pw_pemilik = bcrypt.hashpw(b"pemilik123", bcrypt.gensalt(rounds=10)).decode("utf-8")
+    pw_penyewa = bcrypt.hashpw(b"penyewa123", bcrypt.gensalt(rounds=10)).decode("utf-8")
+    pw_default = bcrypt.hashpw(b"user12345", bcrypt.gensalt(rounds=4)).decode("utf-8")
 
-    print("[1/7] Memasukkan data PENGGUNA (10.000 baris: PGN-100001..110000) & ekspor CSV JMeter...")
+    print("[1/7] Memasukkan data PENGGUNA (10.001 baris)...")
     nama_depan = [
         "Budi", "Siti", "Andi", "Rina", "Joko", "Dewi", "Agus", "Fitriani",
         "Hendra", "Ayu", "Reza", "Dian", "Surya", "Maya", "Rizky", "Putri",
@@ -72,29 +60,34 @@ def main():
         "Puspitasari", "Wibowo", "Setiawan", "Maharani", "Kurniawan", "Utami", "Siregar"
     ]
 
-    pengguna_rows = []
-    pemilik_ids = []
-    penyewa_ids = []
-    jmeter_accounts = []
+    pengguna_rows = [
+        ("ADM-001", "Admin RentHouse", "admin@renthouse.test", "081100000000", pw_admin, "admin"),
+        ("PGN-001", "Budi Santoso", "budi@email.com", "081200000001", pw_pemilik, "pemilik"),
+        ("PGN-002", "Siti Aminah", "siti@email.com", "081200000002", pw_pemilik, "pemilik"),
+        ("PGN-036", "Tian Hereng", "tian@email.com", "081300000036", pw_penyewa, "penyewa"),
+    ]
 
-    for idx in range(1, 10001):
-        num = 100000 + idx  # 100001 .. 110000
-        uid = f"PGN-{num}"
+    pemilik_ids = ["PGN-001", "PGN-002"]
+    penyewa_ids = ["PGN-036"]
+
+    for i in range(3, 10001):
+        if i == 36:
+            continue
+        uid = f"PGN-{i:03d}"
         full_name = f"{random.choice(nama_depan)} {random.choice(nama_belakang)}"
-        email = f"user{num}@renthouse.test"
-        phone = f"08{random.randint(11, 99)}{num}"
+        email = f"user{i:05d}@renthouse.test"
+        phone = f"08{random.randint(11, 99)}{i:08d}"
 
-        if idx <= 3500:
+        if i <= 3500:
             role = "pemilik"
             pemilik_ids.append(uid)
-            if idx <= 20:
+            if 16 <= i <= 35:
                 penyewa_ids.append(uid)
         else:
             role = "penyewa"
             penyewa_ids.append(uid)
 
-        pengguna_rows.append((uid, full_name, email, phone, pw_hash, role))
-        jmeter_accounts.append((uid, email, STANDARD_PASSWORD, role))
+        pengguna_rows.append((uid, full_name, email, phone, pw_default, role))
 
     chunked_insert(
         cursor,
@@ -102,41 +95,33 @@ def main():
         pengguna_rows,
     )
 
-    with open(CSV_OUTPUT_PATH, mode="w", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
-        writer.writerow(["id_pengguna", "email", "password", "role"])
-        writer.writerows(jmeter_accounts)
-
     print("[2/7] Memasukkan data PEMILIK (3.500) & PENYEWA (6.520)...")
     chunked_insert(cursor, "INSERT INTO pemilik (id_pemilik) VALUES (%s)", [(p,) for p in pemilik_ids])
     chunked_insert(cursor, "INSERT INTO penyewa (id_penyewa) VALUES (%s)", [(p,) for p in penyewa_ids])
 
-    print("[3/7] Memasukkan data FASILITAS tambahan (FAS-100001..100030)...")
-    fasilitas_tambahan = [
-        ("FAS-100001", "Water Heater"), ("FAS-100002", "Lemari Pakaian"),
-        ("FAS-100003", "Meja Kerja"), ("FAS-100004", "Kursi Kerja"),
-        ("FAS-100005", "Kasur Springbed"), ("FAS-100006", "Balkon Pribadi"),
-        ("FAS-100007", "Dapur Bersama"), ("FAS-100008", "Kulkas"),
-        ("FAS-100009", "Mesin Cuci"), ("FAS-100010", "Area Parkir Motor"),
-        ("FAS-100011", "Area Parkir Mobil"), ("FAS-100012", "CCTV 24 Jam"),
-        ("FAS-100013", "Keamanan / Satpam"), ("FAS-100014", "Ruang Tamu"),
-        ("FAS-100015", "Kolam Renang"), ("FAS-100016", "Pusat Kebugaran"),
-        ("FAS-100017", "Keycard"), ("FAS-100018", "Layanan Kebersihan"),
-        ("FAS-100019", "Dispenser Air"), ("FAS-100020", "Rak Sepatu"),
-        ("FAS-100021", "Kipas Angin"), ("FAS-100022", "Jendela Luar"),
-        ("FAS-100023", "Sofa"), ("FAS-100024", "Dapur Pribadi"),
-        ("FAS-100025", "Microwave"), ("FAS-100026", "Smart TV"),
-        ("FAS-100027", "Ranjang Susun"), ("FAS-100028", "Meja Rias"),
-        ("FAS-100029", "Ruang Jemur"), ("FAS-100030", "Genset"),
+    print("[3/7] Memasukkan data FASILITAS (35 baris)...")
+    fasilitas_list = [
+        ("FAS-001", "AC"), ("FAS-002", "Televisi"), ("FAS-003", "Kamar Mandi Dalam"),
+        ("FAS-004", "Water Heater"), ("FAS-005", "WiFi Gratis"), ("FAS-006", "Lemari Pakaian"),
+        ("FAS-007", "Meja Kerja"), ("FAS-008", "Kursi Kerja"), ("FAS-009", "Kasur Springbed"),
+        ("FAS-010", "Balkon Pribadi"), ("FAS-011", "Dapur Bersama"), ("FAS-012", "Kulkas"),
+        ("FAS-013", "Mesin Cuci"), ("FAS-014", "Area Parkir Motor"), ("FAS-015", "Area Parkir Mobil"),
+        ("FAS-016", "CCTV 24 Jam"), ("FAS-017", "Keamanan / Satpam"), ("FAS-018", "Ruang Tamu"),
+        ("FAS-019", "Kolam Renang"), ("FAS-020", "Pusat Kebugaran"), ("FAS-021", "Keycard"),
+        ("FAS-022", "Layanan Kebersihan"), ("FAS-023", "Dispenser Air"), ("FAS-024", "Rak Sepatu"),
+        ("FAS-025", "Kipas Angin"), ("FAS-026", "Jendela Luar"), ("FAS-027", "Sofa"),
+        ("FAS-028", "Dapur Pribadi"), ("FAS-029", "Microwave"), ("FAS-030", "Smart TV"),
+        ("FAS-031", "Ranjang Susun"), ("FAS-032", "Meja Rias"), ("FAS-033", "Ruang Jemur"),
+        ("FAS-034", "Genset"), ("FAS-035", "Taman Indoor"),
     ]
-    fasilitas_ids = [f[0] for f in fasilitas_tambahan]
+    fasilitas_ids = [f[0] for f in fasilitas_list]
     chunked_insert(
         cursor,
         "INSERT INTO fasilitas (id_fasilitas, nama_fasilitas) VALUES (%s, %s)",
-        fasilitas_tambahan,
+        fasilitas_list,
     )
 
-    print("[4/7] Memasukkan data PROPERTI (5.000 baris: PRP-100001..105000)...")
+    print("[4/7] Memasukkan data PROPERTI (5.000 baris)...")
     tipe_properti = ["Kost", "Apartemen", "Kontrakan", "Guest House", "Paviliun"]
     bobot_tipe = [0.45, 0.25, 0.15, 0.10, 0.05]
     jalan_list = [
@@ -147,12 +132,11 @@ def main():
     ]
 
     properti_rows = []
-    for idx in range(1, 5001):
-        num = 100000 + idx
-        pid = f"PRP-{num}"
+    for i in range(1, 5001):
+        pid = f"PRP-{i:03d}"
         owner_id = random.choice(pemilik_ids)
         tipe = random.choices(tipe_properti, weights=bobot_tipe, k=1)[0]
-        nama_prop = f"{tipe} {random.choice(nama_belakang)} #{num}"
+        nama_prop = f"{tipe} {random.choice(nama_belakang)} #{i}"
         alamat = f"{random.choice(jalan_list)} No. {random.randint(1, 250)}, Surabaya"
         status = "Aktif" if random.random() < 0.94 else "Nonaktif"
         properti_rows.append((pid, owner_id, nama_prop, alamat, tipe, status))
@@ -163,7 +147,7 @@ def main():
         properti_rows,
     )
 
-    print("[5/7] Memasukkan data UNIT_KAMAR (15.000: UNT-100001..115000) & FASILITAS_KAMAR (30.000)...")
+    print("[5/7] Memasukkan data UNIT_KAMAR (15.000) & FASILITAS_KAMAR (30.000)...")
     unit_rows = []
     faskamar_rows = []
     unit_prices = {}
@@ -174,16 +158,15 @@ def main():
         "Sirkulasi udara dan pencahayaan baik", "Free WiFi up to 50Mbps", None, None
     ]
 
-    for idx in range(1, 15001):
-        num = 100000 + idx
-        uid = f"UNT-{num}"
-        prop_id = f"PRP-{100000 + random.randint(1, 5000)}"
-        nama_unit = f"Unit {(idx % 30) + 1:02d}"
+    for i in range(1, 15001):
+        uid = f"UNT-{i:03d}"
+        prop_id = f"PRP-{random.randint(1, 5000):03d}"
+        nama_unit = f"Unit {(i % 30) + 1:02d}"
         harga = float(random.choices(harga_opsi, weights=bobot_harga, k=1)[0])
         status_u = random.choices(["Tersedia", "Tersewa", "Renovasi"], weights=[0.48, 0.48, 0.04], k=1)[0]
         desk = random.choice(deskripsi_opsi)
         unit_rows.append((uid, prop_id, nama_unit, harga, status_u, desk))
-        unit_prices[num] = harga
+        unit_prices[i] = harga
 
         for fas_id in random.sample(fasilitas_ids, 2):
             faskamar_rows.append((uid, fas_id))
@@ -222,15 +205,14 @@ def main():
     sql_ulasan = "INSERT INTO ulasan (id_ulasan, id_penyewaan, rating, komentar) VALUES (%s, %s, %s, %s)"
 
     total_sewa = 800000
-    pay_counter = 1000001
-    rev_counter = 100001
+    pay_counter = 1
+    rev_counter = 1
 
-    for idx in range(1, total_sewa + 1):
-        sewa_num = 100000 + idx
-        sewa_id = f"SEWA-{sewa_num}"
+    for i in range(1, total_sewa + 1):
+        sewa_id = f"SEWA-{i:03d}"
         penyewa_id = random.choice(penyewa_ids)
-        unit_num = 100000 + random.randint(1, 15000)
-        unit_id = f"UNT-{unit_num}"
+        unit_num = random.randint(1, 15000)
+        unit_id = f"UNT-{unit_num:03d}"
 
         durasi_bulan = random.choices([1, 3, 6, 12], weights=[0.40, 0.25, 0.20, 0.15], k=1)[0]
         tgl_mulai = base_date + timedelta(days=random.randint(0, 1400))
@@ -248,7 +230,7 @@ def main():
         nominal_per_termin = round(total_biaya / jml_termin, 2)
 
         for t in range(jml_termin):
-            pay_id = f"PAY-{pay_counter}"
+            pay_id = f"PAY-{pay_counter:03d}"
             pay_counter += 1
             tenggat = tgl_mulai + timedelta(days=30 * t)
 
@@ -266,8 +248,8 @@ def main():
 
             bayar_batch.append((pay_id, sewa_id, tgl_bayar, nominal_per_termin, metode, status_bayar, tenggat))
 
-        if status_sewa == "Selesai" and rev_counter <= 400000:
-            rev_id = f"REV-{rev_counter}"
+        if status_sewa == "Selesai" and rev_counter <= 300000:
+            rev_id = f"REV-{rev_counter:03d}"
             rev_counter += 1
             rating = random.choices([5, 4, 3, 2, 1], weights=[0.48, 0.34, 0.11, 0.04, 0.03], k=1)[0]
             komentar = random.choice(komentar_opsi)
@@ -283,9 +265,9 @@ def main():
             cursor.executemany(sql_ulasan, ulasan_batch)
             ulasan_batch.clear()
 
-        if idx % 100000 == 0:
+        if i % 100000 == 0:
             conn.commit()
-            print(f"    Progres penyewaan: {idx:,} | pembayaran: {pay_counter - 1000001:,} baris...")
+            print(f"    Progres penyewaan: {i:,} | pembayaran: {pay_counter - 1:,} baris...")
 
     if sewa_batch:
         cursor.executemany(sql_sewa, sewa_batch)
@@ -301,9 +283,8 @@ def main():
 
     elapsed = time.time() - start_time
     print(f"\n[7/7 SELESAI] Total waktu pembuatan data: {elapsed:.2f} detik")
-    print(f"File akun uji JMeter tersimpan di: {CSV_OUTPUT_PATH}")
 
-    print("\n=== BUKTI TAHAP 2A: SELECT COUNT(*) TIAP TABEL (SEED + GENERATOR) ===")
+    print("\n=== BUKTI TAHAP 2A: SELECT COUNT(*) TIAP TABEL ===")
     tabel_list = [
         "pengguna", "pemilik", "penyewa", "fasilitas", "properti",
         "unit_kamar", "fasilitas_kamar", "penyewaan", "pembayaran", "ulasan"
