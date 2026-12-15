@@ -1,8 +1,8 @@
-# Arsitektur Sistem Aplikasi Rent House — Kelompok 9
+# Arsitektur Sistem Aplikasi Rent House — Kelompok 6
 
-Sistem dibangun menggunakan pola **3-Tier Client-Server Architecture** yang memisahkan lapisan antarmuka pengguna (*Presentation Layer*), logika bisnis & keamanan aplikasi (*Application Layer*), serta penyimpanan data transaksional (*Data Layer*).
+Sistem dibangun menggunakan pola **3-Tier Client-Server Architecture** yang memisahkan lapisan antarmuka pengguna (*Presentation Layer*), logika bisnis & keamanan aplikasi (*Application Layer*), penyimpanan data transaksional (*Data Layer*), serta sistem pemulihan bencana (*Backup & Disaster Recovery*).
 
-## Diagram Arsitektur 3-Tier
+## Diagram Arsitektur Sistem
 
 ```mermaid
 flowchart LR
@@ -22,6 +22,10 @@ flowchart LR
         RBAC["Database Security (RBAC)\nUser: app_sewa (Least Privilege)"]
     end
 
+    subgraph Backup ["4. Lokasi Backup & Disaster Recovery (Aturan 3-2-1)"]
+        BKP["Full Backup (mysqldump) & Binary Log\n• Disk Lokal (/backup)\n• Media Eksternal & Cloud Off-site"]
+    end
+
     UI <-->|"HTTP / JSON (REST)"| API
     API --> SEC
     API --> TX
@@ -29,18 +33,12 @@ flowchart LR
     TX --> POOL
     POOL <-->|"TCP/IP (Prepared Query)"| RBAC
     RBAC <--> DB
+    DB -->|"Snapshot & Binlog (ROW)"| BKP
 ```
 
 ## Penjelasan Komponen Utama
 
-1. **Presentation Layer (`frontend/`)**
-   - Berjalan sebagai *Single-Page Interface* berbasis HTML5, CSS3, Bootstrap 5, dan JavaScript (`fetch API`).
-   - Melayani 5 modul utama: Autentikasi multi-role, Manajemen CRUD Properti & Unit Kamar, Pencarian Tabel Besar dengan paginasi, Transaksi Penyewaan Atomik, dan Laporan Agregasi.
-2. **Application Layer (`backend/`)**
-   - Dibangun menggunakan **Python FastAPI** dan **Uvicorn**.
-   - **Connection Pooling (`database.py`):** Mengelola kumpulan koneksi aktif ke MySQL agar mampu melayani beban konkurensi tinggi (pengujian JMeter) tanpa kehabisan soket koneksi.
-   - **Kriptografi & Hashing (`security_utils.py`):** Kata sandi pengguna di-*hash* satu arah menggunakan **Bcrypt**, sedangkan data sensitif (`no_telepon`) dienkripsi sebelum disimpan menggunakan **AES-256-GCM**.
-   - **Transaksi Lintas-Tabel (`main.py`):** Proses *booking* menggunakan penguncian baris (`SELECT ... FOR UPDATE`) serta kendali eksplisit `COMMIT` dan `ROLLBACK` untuk mencegah kondisi *double-booking*.
-3. **Data Layer (`database/`)**
-   - Menggunakan **MySQL 8.x (Storage Engine InnoDB)** untuk mendukung *Foreign Key* dan transaksi ACID.
-   - Dilengkapi indeks **B-Tree** pada tabel transaksi besar (`pembayaran` dan `penyewaan` $\ge 1$ juta baris) serta pembatasan hak akses berbasis peran (*Role-Based Access Control*) melalui akun aplikasi `app_sewa`.
+1. **Presentation Layer (`frontend/`):** Antarmuka web berbasis HTML5, CSS3, Bootstrap 5, dan JavaScript (`fetch API`).
+2. **Application Layer (`backend/`):** REST API Python FastAPI dengan `MySQLConnectionPool` (`pool_size = 20`), validasi input Pydantic, *Prepared Statement* (`%s`), enkripsi AES-256-GCM, hashing Bcrypt, serta transaksi atomik lintas-tabel (`FOR UPDATE`, `COMMIT`, `ROLLBACK`).
+3. **Data Layer (`database/`):** Basis data `db_penyewaan` pada MySQL 8.x/9.x (InnoDB) yang diakses melalui akun *least privilege* `app_sewa` dan dioptimasi dengan indeks B-Tree.
+4. **Lokasi Backup (`backup/`):** Penyimpanan cadangan data mengikuti aturan 3-2-1 menggunakan `mysqldump --single-transaction` dan arsip *Binary Log* (format `ROW`) untuk mendukung *Point-in-Time Recovery* (PITR).
