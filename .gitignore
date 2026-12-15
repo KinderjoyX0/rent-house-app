@@ -6,3 +6,6 @@ venv/
 __pycache__/
 *.pyc
 .DS_Store
+
+jmeter-report-200vu/
+jmeter.log
