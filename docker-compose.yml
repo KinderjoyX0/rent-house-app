@@ -1,0 +1,54 @@
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: renthouse_mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_PASS:-RootBaru123!}
+      MYSQL_DATABASE: ${DB_NAME:-db_penyewaan}
+    ports:
+      - "3307:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./database/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./database/02_seed_sample.sql:/docker-entrypoint-initdb.d/02_seed_sample.sql:ro
+      - ./database/03_security.sql:/docker-entrypoint-initdb.d/03_security.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${DB_PASS:-RootBaru123!}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: renthouse_backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_NAME: ${DB_NAME:-db_penyewaan}
+      DB_USER: ${DB_USER:-root}
+      DB_PASS: ${DB_PASS:-RootBaru123!}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-20}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-KunciRahasia32ByteUntukAES256!!}
+    ports:
+      - "8000:8000"
+
+  frontend:
+    image: nginx:alpine
+    container_name: renthouse_frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    volumes:
+      - ./frontend:/usr/share/nginx/html:ro
+    ports:
+      - "5500:80"
+
+volumes:
+  mysql_data:
