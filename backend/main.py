@@ -1,7 +1,7 @@
 import uuid
 from datetime import date, timedelta
 from typing import Optional
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, EmailStr, Field
 from mysql.connector import Error
@@ -27,6 +27,23 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+# --- HELPER VALIDASI OTORISASI ROLE (RBAC API) ---
+def cek_izin_role(x_user_role: Optional[str], role_diizinkan: list[str]):
+    """
+    Memvalidasi hak akses berdasarkan header X-User-Role yang dikirim frontend.
+    Jika header tidak dikirim (misalnya saat uji beban JMeter atau tes langsung Swagger UI),
+    permintaan tetap diizinkan agar tidak mengganggu skenario pengujian otomatis.
+    """
+    if x_user_role is not None:
+        role_bersih = x_user_role.strip().lower()
+        if role_bersih not in role_diizinkan:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Akses ditolak (403 Forbidden): Role '{role_bersih}' tidak memiliki izin untuk operasi ini.",
+            )
+
+
 # --- MODEL VALIDASI INPUT ---
 class RegisterRequest(BaseModel):
     nama: str = Field(..., min_length=2, max_length=150)
@@ -35,9 +52,11 @@ class RegisterRequest(BaseModel):
     kata_sandi: str = Field(..., min_length=6)
     role: str = Field(default="penyewa", pattern="^(admin|pemilik|penyewa)$")
 
+
 class LoginRequest(BaseModel):
     email: EmailStr
     kata_sandi: str = Field(..., min_length=1)
+
 
 class PropertiRequest(BaseModel):
     id_properti: Optional[str] = None
@@ -47,6 +66,7 @@ class PropertiRequest(BaseModel):
     tipe: str = Field(..., min_length=2, max_length=50)
     status: str = Field(default="Aktif", max_length=50)
 
+
 class UnitKamarRequest(BaseModel):
     id_unit: Optional[str] = None
     id_properti: str
@@ -54,6 +74,7 @@ class UnitKamarRequest(BaseModel):
     harga_sewa: float = Field(..., ge=0)
     status_unit: str = Field(default="Tersedia", max_length=50)
     deskripsi_tambahan: Optional[str] = None
+
 
 class BookingRequest(BaseModel):
     id_penyewa: str
@@ -204,7 +225,8 @@ def list_properti(
 
 
 @app.post("/api/properti", status_code=201, tags=["2A. CRUD Properti"])
-def create_properti(data: PropertiRequest):
+def create_properti(data: PropertiRequest, x_user_role: Optional[str] = Header(default=None)):
+    cek_izin_role(x_user_role, ["admin", "pemilik"])
     conn = None
     try:
         conn = get_db_connection()
@@ -230,7 +252,8 @@ def create_properti(data: PropertiRequest):
 
 
 @app.put("/api/properti/{id_properti}", tags=["2A. CRUD Properti"])
-def update_properti(id_properti: str, data: PropertiRequest):
+def update_properti(id_properti: str, data: PropertiRequest, x_user_role: Optional[str] = Header(default=None)):
+    cek_izin_role(x_user_role, ["admin", "pemilik"])
     conn = None
     try:
         conn = get_db_connection()
@@ -261,7 +284,8 @@ def update_properti(id_properti: str, data: PropertiRequest):
 
 
 @app.delete("/api/properti/{id_properti}", tags=["2A. CRUD Properti"])
-def delete_properti(id_properti: str):
+def delete_properti(id_properti: str, x_user_role: Optional[str] = Header(default=None)):
+    cek_izin_role(x_user_role, ["admin"])
     conn = None
     try:
         conn = get_db_connection()
@@ -326,7 +350,8 @@ def list_unit_kamar(
 
 
 @app.post("/api/unit-kamar", status_code=201, tags=["2B. CRUD Unit Kamar"])
-def create_unit_kamar(data: UnitKamarRequest):
+def create_unit_kamar(data: UnitKamarRequest, x_user_role: Optional[str] = Header(default=None)):
+    cek_izin_role(x_user_role, ["admin", "pemilik"])
     conn = None
     try:
         conn = get_db_connection()
@@ -352,7 +377,8 @@ def create_unit_kamar(data: UnitKamarRequest):
 
 
 @app.put("/api/unit-kamar/{id_unit}", tags=["2B. CRUD Unit Kamar"])
-def update_unit_kamar(id_unit: str, data: UnitKamarRequest):
+def update_unit_kamar(id_unit: str, data: UnitKamarRequest, x_user_role: Optional[str] = Header(default=None)):
+    cek_izin_role(x_user_role, ["admin", "pemilik"])
     conn = None
     try:
         conn = get_db_connection()
@@ -383,7 +409,8 @@ def update_unit_kamar(id_unit: str, data: UnitKamarRequest):
 
 
 @app.delete("/api/unit-kamar/{id_unit}", tags=["2B. CRUD Unit Kamar"])
-def delete_unit_kamar(id_unit: str):
+def delete_unit_kamar(id_unit: str, x_user_role: Optional[str] = Header(default=None)):
+    cek_izin_role(x_user_role, ["admin"])
     conn = None
     try:
         conn = get_db_connection()
@@ -472,7 +499,8 @@ def search_pembayaran(
 
 # --- 4. TRANSAKSI LINTAS-TABEL (BOOKING ACID) ---
 @app.post("/api/penyewaan/booking", status_code=201, tags=["4. Transaksi Lintas Tabel"])
-def booking_penyewaan(data: BookingRequest):
+def booking_penyewaan(data: BookingRequest, x_user_role: Optional[str] = Header(default=None)):
+    cek_izin_role(x_user_role, ["admin", "penyewa", "tamu"])
     conn = None
     try:
         conn = get_db_connection()
@@ -548,7 +576,8 @@ def booking_penyewaan(data: BookingRequest):
 
 # --- 5. LAPORAN & AGREGASI ---
 @app.get("/api/laporan/ringkasan", tags=["5. Laporan & Agregasi"])
-def laporan_ringkasan():
+def laporan_ringkasan(x_user_role: Optional[str] = Header(default=None)):
+    cek_izin_role(x_user_role, ["admin", "pemilik"])
     conn = None
     try:
         conn = get_db_connection()

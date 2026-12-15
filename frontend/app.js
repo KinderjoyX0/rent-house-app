@@ -1,8 +1,9 @@
 const API_BASE = "http://127.0.0.1:8000/api";
 let currentPage = 1;
 const PAGE_LIMIT = 20;
+let currentUser = null;
 
-// --- UTILITAS TAMPILAN ---
+// --- UTILITAS TAMPILAN & HAK AKSES ROLE ---
 function showAlert(message, type = "success") {
   const alertBox = document.getElementById("globalAlert");
   alertBox.className = `alert alert-${type}`;
@@ -17,6 +18,124 @@ function formatRupiah(angka) {
     currency: "IDR",
     maximumFractionDigits: 0,
   }).format(angka || 0);
+}
+
+function getCurrentRole() {
+  if (currentUser && currentUser.role) {
+    return currentUser.role.toLowerCase();
+  }
+  try {
+    const saved = JSON.parse(sessionStorage.getItem("renthouse_user") || "null");
+    if (saved && saved.role) {
+      currentUser = saved;
+      return saved.role.toLowerCase();
+    }
+  } catch (e) {
+    // Abaikan jika storage tidak tersedia
+  }
+  return "tamu";
+}
+
+function getAuthHeaders(includeJson = true) {
+  const headers = {
+    "X-User-Role": getCurrentRole(),
+  };
+  if (includeJson) {
+    headers["Content-Type"] = "application/json";
+  }
+  return headers;
+}
+
+function applyRolePermissions() {
+  const role = getCurrentRole();
+  const isAdmin = role === "admin";
+  const isPemilik = role === "pemilik";
+  const canManageProperti = isAdmin || isPemilik;
+
+  // 1. Batasi Form Tambah/Edit Properti & Unit Kamar pada Tab 2
+  const formProp = document.getElementById("editPropId")?.closest("form");
+  const formUnit = document.getElementById("editUnitId")?.closest("form");
+
+  if (formProp) {
+    formProp.classList.toggle("d-none", !canManageProperti);
+
+    let banner = document.getElementById("rbacBannerProperti");
+    if (!banner) {
+      banner = document.createElement("div");
+      banner.id = "rbacBannerProperti";
+      formProp.parentElement.insertBefore(banner, formProp);
+    }
+
+    if (isAdmin) {
+      banner.className = "alert alert-success py-2 px-3 mb-3 small";
+      banner.innerHTML =
+        "<strong>Mode ADMIN:</strong> Akses penuh manajemen data master (Tambah, Edit, dan Hapus Properti/Unit).";
+    } else if (isPemilik) {
+      banner.className = "alert alert-info py-2 px-3 mb-3 small";
+      banner.innerHTML =
+        "<strong>Mode PEMILIK:</strong> Anda dapat menambah dan mengubah data Properti/Unit. Penghapusan permanen dibatasi khusus untuk <b>Admin</b>.";
+    } else {
+      banner.className = "alert alert-warning py-2 px-3 mb-3 small";
+      banner.innerHTML = `<strong>Mode ${role.toUpperCase()} (Read-Only):</strong> Anda hanya dapat melihat katalog properti & kamar. Fitur Tambah, Edit, dan Hapus dibatasi khusus untuk <b>Pemilik</b> dan <b>Admin</b>.`;
+    }
+  }
+
+  if (formUnit) {
+    formUnit.classList.toggle("d-none", !canManageProperti);
+  }
+
+  // 2. Kunci Tab 5 (Laporan & Agregasi) jika role bukan Admin atau Pemilik
+  const laporanPane = document.getElementById("tbodyRekapBayar")?.closest(".tab-pane");
+  if (laporanPane) {
+    let blokirBox = document.getElementById("rbacBlokirLaporan");
+    if (!canManageProperti) {
+      Array.from(laporanPane.children).forEach((child) => {
+        if (child.id !== "rbacBlokirLaporan") {
+          child.classList.add("d-none");
+        }
+      });
+      if (!blokirBox) {
+        blokirBox = document.createElement("div");
+        blokirBox.id = "rbacBlokirLaporan";
+        blokirBox.className = "alert alert-danger my-2";
+        blokirBox.innerHTML =
+          "<strong>Akses Ditolak (403 Forbidden):</strong> Halaman Laporan Keuangan & Agregasi hanya dapat diakses oleh akun dengan peran <b>Pemilik Properti</b> atau <b>Admin</b>.";
+        laporanPane.prepend(blokirBox);
+      }
+    } else {
+      if (blokirBox) blokirBox.remove();
+      Array.from(laporanPane.children).forEach((child) => {
+        child.classList.remove("d-none");
+      });
+    }
+  }
+}
+
+function restoreSessionUI() {
+  getCurrentRole();
+  if (!currentUser) {
+    applyRolePermissions();
+    return;
+  }
+
+  const u = currentUser;
+  document.getElementById("activeUserInfo").textContent = `${u.nama} (${u.role.toUpperCase()})`;
+  document.getElementById("btnLogout").classList.remove("d-none");
+
+  document.getElementById("profId").textContent = u.id_pengguna;
+  document.getElementById("profNama").textContent = u.nama;
+  document.getElementById("profEmail").textContent = u.email;
+  document.getElementById("profTelp").textContent = u.no_telepon;
+  document.getElementById("profRole").textContent = u.role;
+  document.getElementById("profileBox").classList.remove("d-none");
+
+  if (u.role === "penyewa") {
+    document.getElementById("bookPenyewa").value = u.id_pengguna;
+  } else if (u.role === "pemilik") {
+    document.getElementById("propPemilik").value = u.id_pengguna;
+  }
+
+  applyRolePermissions();
 }
 
 // --- CEK KONEKSI BACKEND & DATABASE ---
@@ -81,44 +200,62 @@ async function handleLogin(e) {
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || "Login gagal");
 
-    const u = data.user;
-    document.getElementById("activeUserInfo").textContent = `${u.nama} (${u.role.toUpperCase()})`;
-    document.getElementById("btnLogout").classList.remove("d-none");
+    currentUser = data.user;
+    sessionStorage.setItem("renthouse_user", JSON.stringify(currentUser));
+    restoreSessionUI();
 
-    document.getElementById("profId").textContent = u.id_pengguna;
-    document.getElementById("profNama").textContent = u.nama;
-    document.getElementById("profEmail").textContent = u.email;
-    document.getElementById("profTelp").textContent = u.no_telepon;
-    document.getElementById("profRole").textContent = u.role;
-    document.getElementById("profileBox").classList.remove("d-none");
+    // Muat ulang tampilan tabel sesuai hak akses role yang baru login
+    loadProperti();
+    loadUnitKamar();
+    loadLaporan();
 
-    if (u.role === "penyewa") {
-      document.getElementById("bookPenyewa").value = u.id_pengguna;
-    } else if (u.role === "pemilik") {
-      document.getElementById("propPemilik").value = u.id_pengguna;
-    }
-
-    showAlert(`Selamat datang, ${u.nama}!`, "success");
+    showAlert(`Selamat datang, ${currentUser.nama} (${currentUser.role.toUpperCase()})!`, "success");
   } catch (err) {
     showAlert(err.message, "danger");
   }
 }
 
 function logoutUser() {
+  currentUser = null;
+  sessionStorage.removeItem("renthouse_user");
+
   document.getElementById("activeUserInfo").textContent = "Belum Login (Mode Tamu)";
   document.getElementById("btnLogout").classList.add("d-none");
   document.getElementById("profileBox").classList.add("d-none");
+
+  resetPropertiForm();
+  resetUnitForm();
+  applyRolePermissions();
+  loadProperti();
+  loadUnitKamar();
+  loadLaporan();
+
   showAlert("Anda telah keluar dari sesi.", "info");
 }
 
 // --- 2A. CRUD PROPERTI ---
 async function loadProperti() {
   const tbody = document.getElementById("tbodyProperti");
+  const role = getCurrentRole();
+  const canEdit = role === "admin" || role === "pemilik";
+  const canDelete = role === "admin";
+
   try {
-    const res = await fetch(`${API_BASE}/properti?limit=50`);
+    const res = await fetch(`${API_BASE}/properti?limit=50`, {
+      headers: getAuthHeaders(false),
+    });
     const result = await res.json();
     tbody.innerHTML = "";
     result.data.forEach((p) => {
+      let aksiHtml = `<span class="badge bg-light text-muted border">Read-Only</span>`;
+      if (canEdit) {
+        const btnEdit = `<button class="btn btn-xs btn-warning btn-sm py-0 px-2" onclick='editProperti(${JSON.stringify(p)})'>Edit</button>`;
+        const btnDelete = canDelete
+          ? ` <button class="btn btn-xs btn-danger btn-sm py-0 px-2" onclick="deleteProperti('${p.id_properti}')">Hapus</button>`
+          : "";
+        aksiHtml = btnEdit + btnDelete;
+      }
+
       const tr = document.createElement("tr");
       tr.innerHTML = `
         <td><code>${p.id_properti}</code></td>
@@ -127,10 +264,7 @@ async function loadProperti() {
         <td>${p.alamat}</td>
         <td><span class="badge bg-secondary">${p.tipe}</span></td>
         <td><span class="badge bg-success">${p.status}</span></td>
-        <td>
-          <button class="btn btn-xs btn-warning btn-sm py-0 px-2" onclick='editProperti(${JSON.stringify(p)})'>Edit</button>
-          <button class="btn btn-xs btn-danger btn-sm py-0 px-2" onclick="deleteProperti('${p.id_properti}')">Hapus</button>
-        </td>
+        <td>${aksiHtml}</td>
       `;
       tbody.appendChild(tr);
     });
@@ -140,6 +274,11 @@ async function loadProperti() {
 }
 
 function editProperti(p) {
+  const role = getCurrentRole();
+  if (role !== "admin" && role !== "pemilik") {
+    showAlert("Akses ditolak: Role Penyewa tidak dapat mengubah data properti.", "danger");
+    return;
+  }
   document.getElementById("editPropId").value = p.id_properti;
   document.getElementById("propPemilik").value = p.id_pemilik;
   document.getElementById("propNama").value = p.nama_properti;
@@ -161,6 +300,12 @@ function resetPropertiForm() {
 
 async function saveProperti(e) {
   e.preventDefault();
+  const role = getCurrentRole();
+  if (role !== "admin" && role !== "pemilik") {
+    showAlert("Akses ditolak (403): Hanya Pemilik atau Admin yang dapat menyimpan properti.", "danger");
+    return;
+  }
+
   const editId = document.getElementById("editPropId").value;
   const payload = {
     id_pemilik: document.getElementById("propPemilik").value,
@@ -176,7 +321,7 @@ async function saveProperti(e) {
   try {
     const res = await fetch(url, {
       method,
-      headers: { "Content-Type": "application/json" },
+      headers: getAuthHeaders(true),
       body: JSON.stringify(payload),
     });
     const data = await res.json();
@@ -191,9 +336,18 @@ async function saveProperti(e) {
 }
 
 async function deleteProperti(id) {
+  const role = getCurrentRole();
+  if (role !== "admin") {
+    showAlert("Akses ditolak (403): Hanya Admin yang diizinkan menghapus data properti.", "danger");
+    return;
+  }
+
   if (!confirm(`Yakin ingin menghapus properti ${id}?`)) return;
   try {
-    const res = await fetch(`${API_BASE}/properti/${id}`, { method: "DELETE" });
+    const res = await fetch(`${API_BASE}/properti/${id}`, {
+      method: "DELETE",
+      headers: getAuthHeaders(false),
+    });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || "Gagal menghapus properti");
     showAlert(data.pesan, "warning");
@@ -206,12 +360,27 @@ async function deleteProperti(id) {
 // --- 2B. CRUD UNIT KAMAR ---
 async function loadUnitKamar() {
   const tbody = document.getElementById("tbodyUnit");
+  const role = getCurrentRole();
+  const canEdit = role === "admin" || role === "pemilik";
+  const canDelete = role === "admin";
+
   try {
-    const res = await fetch(`${API_BASE}/unit-kamar?limit=50`);
+    const res = await fetch(`${API_BASE}/unit-kamar?limit=50`, {
+      headers: getAuthHeaders(false),
+    });
     const result = await res.json();
     tbody.innerHTML = "";
     result.data.forEach((u) => {
       const badgeColor = u.status_unit === "Tersedia" ? "bg-success" : "bg-danger";
+      let aksiHtml = `<span class="badge bg-light text-muted border">Read-Only</span>`;
+      if (canEdit) {
+        const btnEdit = `<button class="btn btn-warning btn-sm py-0 px-2" onclick='editUnit(${JSON.stringify(u)})'>Edit</button>`;
+        const btnDelete = canDelete
+          ? ` <button class="btn btn-danger btn-sm py-0 px-2" onclick="deleteUnit('${u.id_unit}')">Hapus</button>`
+          : "";
+        aksiHtml = btnEdit + btnDelete;
+      }
+
       const tr = document.createElement("tr");
       tr.innerHTML = `
         <td><code>${u.id_unit}</code></td>
@@ -220,10 +389,7 @@ async function loadUnitKamar() {
         <td>${formatRupiah(u.harga_sewa)}</td>
         <td><span class="badge ${badgeColor}">${u.status_unit}</span></td>
         <td>${u.deskripsi_tambahan || "-"}</td>
-        <td>
-          <button class="btn btn-warning btn-sm py-0 px-2" onclick='editUnit(${JSON.stringify(u)})'>Edit</button>
-          <button class="btn btn-danger btn-sm py-0 px-2" onclick="deleteUnit('${u.id_unit}')">Hapus</button>
-        </td>
+        <td>${aksiHtml}</td>
       `;
       tbody.appendChild(tr);
     });
@@ -233,6 +399,11 @@ async function loadUnitKamar() {
 }
 
 function editUnit(u) {
+  const role = getCurrentRole();
+  if (role !== "admin" && role !== "pemilik") {
+    showAlert("Akses ditolak: Role Penyewa tidak dapat mengubah data unit kamar.", "danger");
+    return;
+  }
   document.getElementById("editUnitId").value = u.id_unit;
   document.getElementById("unitPropId").value = u.id_properti;
   document.getElementById("unitNama").value = u.nama_unit;
@@ -256,6 +427,12 @@ function resetUnitForm() {
 
 async function saveUnitKamar(e) {
   e.preventDefault();
+  const role = getCurrentRole();
+  if (role !== "admin" && role !== "pemilik") {
+    showAlert("Akses ditolak (403): Hanya Pemilik atau Admin yang dapat menyimpan unit kamar.", "danger");
+    return;
+  }
+
   const editId = document.getElementById("editUnitId").value;
   const payload = {
     id_properti: document.getElementById("unitPropId").value,
@@ -271,7 +448,7 @@ async function saveUnitKamar(e) {
   try {
     const res = await fetch(url, {
       method,
-      headers: { "Content-Type": "application/json" },
+      headers: getAuthHeaders(true),
       body: JSON.stringify(payload),
     });
     const data = await res.json();
@@ -286,9 +463,18 @@ async function saveUnitKamar(e) {
 }
 
 async function deleteUnit(id) {
+  const role = getCurrentRole();
+  if (role !== "admin") {
+    showAlert("Akses ditolak (403): Hanya Admin yang diizinkan menghapus unit kamar.", "danger");
+    return;
+  }
+
   if (!confirm(`Yakin ingin menghapus unit kamar ${id}?`)) return;
   try {
-    const res = await fetch(`${API_BASE}/unit-kamar/${id}`, { method: "DELETE" });
+    const res = await fetch(`${API_BASE}/unit-kamar/${id}`, {
+      method: "DELETE",
+      headers: getAuthHeaders(false),
+    });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || "Gagal menghapus unit kamar");
     showAlert(data.pesan, "warning");
@@ -318,7 +504,9 @@ async function searchPembayaran(page = 1) {
 
   const t0 = performance.now();
   try {
-    const res = await fetch(`${API_BASE}/pembayaran?${params.toString()}`);
+    const res = await fetch(`${API_BASE}/pembayaran?${params.toString()}`, {
+      headers: getAuthHeaders(false),
+    });
     const result = await res.json();
     const elapsed = (performance.now() - t0).toFixed(1);
 
@@ -373,7 +561,9 @@ function resetSearchFilter() {
 async function loadAvailableUnitsForBooking() {
   const tbody = document.getElementById("tbodyAvailableUnits");
   try {
-    const res = await fetch(`${API_BASE}/unit-kamar?status_unit=Tersedia&limit=20`);
+    const res = await fetch(`${API_BASE}/unit-kamar?status_unit=Tersedia&limit=20`, {
+      headers: getAuthHeaders(false),
+    });
     const result = await res.json();
     tbody.innerHTML = "";
     result.data.forEach((u) => {
@@ -411,7 +601,7 @@ async function handleBooking(e) {
   try {
     const res = await fetch(`${API_BASE}/penyewaan/booking`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: getAuthHeaders(true),
       body: JSON.stringify(payload),
     });
     const data = await res.json();
@@ -436,9 +626,19 @@ async function handleBooking(e) {
 
 // --- 5. LAPORAN & AGREGASI ---
 async function loadLaporan() {
+  const role = getCurrentRole();
+  applyRolePermissions();
+
+  if (role !== "admin" && role !== "pemilik") {
+    return;
+  }
+
   try {
-    const res = await fetch(`${API_BASE}/laporan/ringkasan`);
+    const res = await fetch(`${API_BASE}/laporan/ringkasan`, {
+      headers: getAuthHeaders(false),
+    });
     const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Akses laporan ditolak.");
 
     const tbodyBayar = document.getElementById("tbodyRekapBayar");
     tbodyBayar.innerHTML = data.rekap_pembayaran
@@ -479,11 +679,12 @@ async function loadLaporan() {
       )
       .join("");
   } catch (err) {
-    showAlert("Gagal memuat laporan agregasi.", "danger");
+    showAlert(err.message || "Gagal memuat laporan agregasi.", "danger");
   }
 }
 
 // Inisialisasi saat halaman pertama kali dibuka
 window.addEventListener("DOMContentLoaded", () => {
   checkHealth();
+  restoreSessionUI();
 });
