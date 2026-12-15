@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rent House App — Kelompok 9</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- NAVBAR -->
+  <nav class="navbar navbar-expand-lg navbar-dark bg-primary shadow-sm mb-4">
+    <div class="container">
+      <a class="navbar-brand" href="#">RentHouse ID — Kelompok 9</a>
+      <div class="d-flex align-items-center gap-3 text-white small">
+        <span id="dbStatusBadge" class="badge bg-warning text-dark">Mengecek DB...</span>
+        <span id="activeUserInfo">Belum Login (Mode Tamu)</span>
+        <button id="btnLogout" class="btn btn-sm btn-outline-light d-none" onclick="logoutUser()">Keluar</button>
+      </div>
+    </div>
+  </nav>
+
+  <div class="container pb-5">
+    <!-- ALERT NOTIFIKASI GLOBAL -->
+    <div id="globalAlert" class="alert d-none" role="alert"></div>
+
+    <!-- MENU NAVIGASI 5 FITUR WAJIB -->
+    <ul class="nav nav-pills mb-4" id="mainTabs" role="tablist">
+      <li class="nav-item">
+        <button class="nav-link active" data-bs-toggle="pill" data-bs-target="#tab-auth" type="button">
+          1. Autentikasi (Login & Register)
+        </button>
+      </li>
+      <li class="nav-item">
+        <button class="nav-link" data-bs-toggle="pill" data-bs-target="#tab-crud" type="button" onclick="loadProperti(); loadUnitKamar();">
+          2. CRUD Properti & Unit Kamar
+        </button>
+      </li>
+      <li class="nav-item">
+        <button class="nav-link" data-bs-toggle="pill" data-bs-target="#tab-search" type="button" onclick="searchPembayaran(1);">
+          3. Pencarian Pembayaran (1 Juta+ Baris)
+        </button>
+      </li>
+      <li class="nav-item">
+        <button class="nav-link" data-bs-toggle="pill" data-bs-target="#tab-booking" type="button" onclick="loadAvailableUnitsForBooking();">
+          4. Transaksi Booking (ACID)
+        </button>
+      </li>
+      <li class="nav-item">
+        <button class="nav-link" data-bs-toggle="pill" data-bs-target="#tab-laporan" type="button" onclick="loadLaporan();">
+          5. Laporan & Agregasi
+        </button>
+      </li>
+    </ul>
+
+    <div class="tab-content">
+      <!-- ========================================================= -->
+      <!-- TAB 1: AUTENTIKASI (REGISTER & LOGIN MULTI-ROLE)          -->
+      <!-- ========================================================= -->
+      <div class="tab-pane fade show active" id="tab-auth">
+        <div class="row g-4">
+          <!-- Form Login -->
+          <div class="col-md-5">
+            <div class="card h-100">
+              <div class="card-header">Login Multi-Role</div>
+              <div class="card-body">
+                <form id="formLogin" onsubmit="handleLogin(event)">
+                  <div class="mb-3">
+                    <label class="form-label">Email</label>
+                    <input type="email" class="form-control" id="loginEmail" placeholder="tes1@renthouse.com" required />
+                  </div>
+                  <div class="mb-3">
+                    <label class="form-label">Kata Sandi</label>
+                    <input type="password" class="form-control" id="loginPass" placeholder="Rahasia123!" required />
+                  </div>
+                  <button type="submit" class="btn btn-primary w-100">Masuk</button>
+                </form>
+
+                <hr />
+                <div id="profileBox" class="d-none">
+                  <h6 class="fw-bold text-success mb-2">Sesi Login Aktif (Data Terdekripsi)</h6>
+                  <ul class="list-group list-group-flush small">
+                    <li class="list-group-item px-0"><strong>ID Pengguna:</strong> <span id="profId"></span></li>
+                    <li class="list-group-item px-0"><strong>Nama:</strong> <span id="profNama"></span></li>
+                    <li class="list-group-item px-0"><strong>Email:</strong> <span id="profEmail"></span></li>
+                    <li class="list-group-item px-0"><strong>No. Telepon (AES-256 Decrypted):</strong> <span id="profTelp" class="text-primary fw-semibold"></span></li>
+                    <li class="list-group-item px-0"><strong>Role:</strong> <span id="profRole" class="badge bg-info text-dark badge-role"></span></li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Form Register -->
+          <div class="col-md-7">
+            <div class="card h-100">
+              <div class="card-header">Registrasi Akun Baru (Bcrypt + AES-256-GCM)</div>
+              <div class="card-body">
+                <form id="formRegister" onsubmit="handleRegister(event)">
+                  <div class="row g-3">
+                    <div class="col-md-6">
+                      <label class="form-label">Nama Lengkap</label>
+                      <input type="text" class="form-control" id="regNama" placeholder="Contoh: Andi Wijaya" required />
+                    </div>
+                    <div class="col-md-6">
+                      <label class="form-label">Email</label>
+                      <input type="email" class="form-control" id="regEmail" placeholder="andi@renthouse.com" required />
+                    </div>
+                    <div class="col-md-6">
+                      <label class="form-label">No. Telepon (Akan Dienkripsi AES-256)</label>
+                      <input type="text" class="form-control" id="regTelp" placeholder="081234567890" required />
+                    </div>
+                    <div class="col-md-6">
+                      <label class="form-label">Kata Sandi (Min. 6 Karakter)</label>
+                      <input type="password" class="form-control" id="regPass" placeholder="Minimal 6 karakter" minlength="6" required />
+                    </div>
+                    <div class="col-md-6">
+                      <label class="form-label">Peran (Role)</label>
+                      <select class="form-select" id="regRole">
+                        <option value="penyewa">Penyewa</option>
+                        <option value="pemilik">Pemilik Properti</option>
+                        <option value="admin">Admin Sistem</option>
+                      </select>
+                    </div>
+                  </div>
+                  <button type="submit" class="btn btn-success mt-3">Daftar & Simpan Terenkripsi</button>
+                </form>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ========================================================= -->
+      <!-- TAB 2: CRUD PROPERTI & UNIT KAMAR                         -->
+      <!-- ========================================================= -->
+      <div class="tab-pane fade" id="tab-crud">
+        <!-- BAGIAN 2A: TABEL PROPERTI -->
+        <div class="card mb-4">
+          <div class="card-header d-flex justify-content-between align-items-center">
+            <span>2A. Manajemen Data Properti (Tabel <code>properti</code>)</span>
+            <button class="btn btn-sm btn-outline-primary" onclick="loadProperti()">Refresh Data</button>
+          </div>
+          <div class="card-body">
+            <form id="formProperti" class="row g-2 mb-3" onsubmit="saveProperti(event)">
+              <input type="hidden" id="editPropId" />
+              <div class="col-md-2">
+                <input type="text" class="form-control form-control-sm" id="propPemilik" placeholder="ID Pemilik (PGN-001)" value="PGN-001" required />
+              </div>
+              <div class="col-md-3">
+                <input type="text" class="form-control form-control-sm" id="propNama" placeholder="Nama Properti" required />
+              </div>
+              <div class="col-md-3">
+                <input type="text" class="form-control form-control-sm" id="propAlamat" placeholder="Alamat Lengkap" required />
+              </div>
+              <div class="col-md-2">
+                <select class="form-select form-select-sm" id="propTipe">
+                  <option value="Kost">Kost</option>
+                  <option value="Apartemen">Apartemen</option>
+                  <option value="Rumah Kontrakan">Rumah Kontrakan</option>
+                  <option value="Guest House">Guest House</option>
+                </select>
+              </div>
+              <div class="col-md-2 d-flex gap-1">
+                <button type="submit" id="btnSaveProp" class="btn btn-sm btn-primary w-100">Tambah</button>
+                <button type="button" id="btnCancelProp" class="btn btn-sm btn-secondary d-none" onclick="resetPropertiForm()">Batal</button>
+              </div>
+            </form>
+
+            <div class="table-responsive">
+              <table class="table table-hover table-bordered mb-0">
+                <thead>
+                  <tr>
+                    <th>ID Properti</th>
+                    <th>ID Pemilik</th>
+                    <th>Nama Properti</th>
+                    <th>Alamat</th>
+                    <th>Tipe</th>
+                    <th>Status</th>
+                    <th style="width: 140px;">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="tbodyProperti"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- BAGIAN 2B: TABEL UNIT KAMAR -->
+        <div class="card">
+          <div class="card-header d-flex justify-content-between align-items-center">
+            <span>2B. Manajemen Unit Kamar (Tabel <code>unit_kamar</code>)</span>
+            <button class="btn btn-sm btn-outline-primary" onclick="loadUnitKamar()">Refresh Data</button>
+          </div>
+          <div class="card-body">
+            <form id="formUnit" class="row g-2 mb-3" onsubmit="saveUnitKamar(event)">
+              <input type="hidden" id="editUnitId" />
+              <div class="col-md-2">
+                <input type="text" class="form-control form-control-sm" id="unitPropId" placeholder="ID Properti (PRP-001)" value="PRP-001" required />
+              </div>
+              <div class="col-md-2">
+                <input type="text" class="form-control form-control-sm" id="unitNama" placeholder="Nama Unit (Kamar 2A)" required />
+              </div>
+              <div class="col-md-2">
+                <input type="number" class="form-control form-control-sm" id="unitHarga" placeholder="Harga Sewa" min="0" required />
+              </div>
+              <div class="col-md-2">
+                <select class="form-select form-select-sm" id="unitStatus">
+                  <option value="Tersedia">Tersedia</option>
+                  <option value="Tersewa">Tersewa</option>
+                  <option value="Renovasi">Renovasi</option>
+                </select>
+              </div>
+              <div class="col-md-2">
+                <input type="text" class="form-control form-control-sm" id="unitDeskripsi" placeholder="Deskripsi singkat" />
+              </div>
+              <div class="col-md-2 d-flex gap-1">
+                <button type="submit" id="btnSaveUnit" class="btn btn-sm btn-primary w-100">Tambah</button>
+                <button type="button" id="btnCancelUnit" class="btn btn-sm btn-secondary d-none" onclick="resetUnitForm()">Batal</button>
+              </div>
+            </form>
+
+            <div class="table-responsive">
+              <table class="table table-hover table-bordered mb-0">
+                <thead>
+                  <tr>
+                    <th>ID Unit</th>
+                    <th>Properti</th>
+                    <th>Nama Unit</th>
+                    <th>Harga Sewa</th>
+                    <th>Status</th>
+                    <th>Deskripsi</th>
+                    <th style="width: 140px;">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="tbodyUnit"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ========================================================= -->
+      <!-- TAB 3: PENCARIAN & PAGINASI TABEL BESAR (>= 1 JUTA BARIS) -->
+      <!-- ========================================================= -->
+      <div class="tab-pane fade" id="tab-search">
+        <div class="card">
+          <div class="card-header d-flex justify-content-between align-items-center">
+            <span>Pencarian & Filter Tabel Besar <code>pembayaran</code> (B-Tree Index + Paginasi)</span>
+            <span id="queryTimerBadge" class="badge bg-success">Waktu Kueri: - ms</span>
+          </div>
+          <div class="card-body">
+            <form class="row g-2 mb-3" onsubmit="event.preventDefault(); searchPembayaran(1);">
+              <div class="col-md-2">
+                <label class="form-label small mb-1">Status Bayar</label>
+                <select class="form-select form-select-sm" id="filterStatusBayar">
+                  <option value="">Semua Status</option>
+                  <option value="Lunas">Lunas</option>
+                  <option value="Belum Dibayar">Belum Dibayar</option>
+                  <option value="Terlambat">Terlambat</option>
+                </select>
+              </div>
+              <div class="col-md-2">
+                <label class="form-label small mb-1">Metode Bayar</label>
+                <select class="form-select form-select-sm" id="filterMetodeBayar">
+                  <option value="">Semua Metode</option>
+                  <option value="Transfer Bank">Transfer Bank</option>
+                  <option value="E-Wallet">E-Wallet</option>
+                  <option value="Tunai">Tunai</option>
+                  <option value="Kartu Kredit">Kartu Kredit</option>
+                </select>
+              </div>
+              <div class="col-md-2">
+                <label class="form-label small mb-1">Min Nominal (Rp)</label>
+                <input type="number" class="form-control form-control-sm" id="filterMinNominal" placeholder="Contoh: 1000000" />
+              </div>
+              <div class="col-md-2">
+                <label class="form-label small mb-1">Max Nominal (Rp)</label>
+                <input type="number" class="form-control form-control-sm" id="filterMaxNominal" placeholder="Contoh: 5000000" />
+              </div>
+              <div class="col-md-2">
+                <label class="form-label small mb-1">Tanggal Bayar</label>
+                <input type="date" class="form-control form-control-sm" id="filterTanggalBayar" />
+              </div>
+              <div class="col-md-2 d-flex align-items-end gap-1">
+                <button type="submit" class="btn btn-sm btn-primary w-100">Cari</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" onclick="resetSearchFilter()">Reset</button>
+              </div>
+            </form>
+
+            <div class="table-responsive">
+              <table class="table table-striped table-bordered mb-3">
+                <thead>
+                  <tr>
+                    <th>ID Pembayaran</th>
+                    <th>ID Penyewaan</th>
+                    <th>ID Penyewa</th>
+                    <th>ID Unit</th>
+                    <th>Tanggal Bayar</th>
+                    <th>Nominal</th>
+                    <th>Metode</th>
+                    <th>Status</th>
+                    <th>Tenggat</th>
+                  </tr>
+                </thead>
+                <tbody id="tbodyPembayaran"></tbody>
+              </table>
+            </div>
+
+            <!-- KONTROL PAGINASI -->
+            <div class="d-flex justify-content-between align-items-center">
+              <span class="small text-muted" id="paginationInfo">Halaman 1 (20 baris per halaman)</span>
+              <div class="btn-group">
+                <button class="btn btn-sm btn-outline-primary" id="btnPrevPage" onclick="changePage(-1)" disabled>&laquo; Sebelumnya</button>
+                <button class="btn btn-sm btn-outline-primary" id="btnNextPage" onclick="changePage(1)">Berikutnya &raquo;</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ========================================================= -->
+      <!-- TAB 4: TRANSAKSI LINTAS-TABEL (BOOKING ATOMIK / ACID)     -->
+      <!-- ========================================================= -->
+      <div class="tab-pane fade" id="tab-booking">
+        <div class="row g-4">
+          <div class="col-md-5">
+            <div class="card">
+              <div class="card-header">Form Penyewaan Unit (Transaksi Atomik 3 Tabel)</div>
+              <div class="card-body">
+                <p class="small text-muted">
+                  Satu klik transaksi akan sekaligus: (1) mengunci & mengubah status <code>unit_kamar</code> menjadi <strong>Tersewa</strong>, (2) mencatat <code>penyewaan</code> baru, dan (3) menerbitkan tagihan di <code>pembayaran</code>.
+                </p>
+                <form onsubmit="handleBooking(event)">
+                  <div class="mb-3">
+                    <label class="form-label">ID Penyewa</label>
+                    <input type="text" class="form-control" id="bookPenyewa" value="PGN-016" placeholder="Contoh: PGN-016" required />
+                  </div>
+                  <div class="mb-3">
+                    <label class="form-label">ID Unit Kamar (Status harus Tersedia)</label>
+                    <input type="text" class="form-control" id="bookUnit" value="UNT-002" placeholder="Contoh: UNT-002" required />
+                  </div>
+                  <div class="mb-3">
+                    <label class="form-label">Tanggal Mulai Sewa</label>
+                    <input type="date" class="form-control" id="bookTanggal" value="2026-12-20" required />
+                  </div>
+                  <div class="mb-3">
+                    <label class="form-label">Durasi Sewa (Bulan)</label>
+                    <input type="number" class="form-control" id="bookDurasi" value="1" min="1" max="24" required />
+                  </div>
+                  <div class="mb-3">
+                    <label class="form-label">Metode Pembayaran</label>
+                    <select class="form-select" id="bookMetode">
+                      <option value="Transfer Bank">Transfer Bank</option>
+                      <option value="E-Wallet">E-Wallet</option>
+                      <option value="Tunai">Tunai</option>
+                      <option value="Kartu Kredit">Kartu Kredit</option>
+                    </select>
+                  </div>
+                  <button type="submit" class="btn btn-primary w-100">Proses Penyewaan Sekarang</button>
+                </form>
+
+                <div id="bookingResultBox" class="alert alert-success mt-3 d-none small"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="col-md-7">
+            <div class="card">
+              <div class="card-header d-flex justify-content-between align-items-center">
+                <span>Daftar Unit Kamar Tersedia (Klik untuk Pilih)</span>
+                <button class="btn btn-sm btn-outline-primary" onclick="loadAvailableUnitsForBooking()">Refresh</button>
+              </div>
+              <div class="card-body">
+                <div class="table-responsive">
+                  <table class="table table-sm table-hover table-bordered mb-0">
+                    <thead>
+                      <tr>
+                        <th>ID Unit</th>
+                        <th>Nama Properti</th>
+                        <th>Nama Unit</th>
+                        <th>Harga / Bulan</th>
+                        <th>Status</th>
+                        <th>Pilih</th>
+                      </tr>
+                    </thead>
+                    <tbody id="tbodyAvailableUnits"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ========================================================= -->
+      <!-- TAB 5: LAPORAN & AGREGASI (GROUP BY & TOP 10)             -->
+      <!-- ========================================================= -->
+      <div class="tab-pane fade" id="tab-laporan">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <h5 class="mb-0">Ringkasan Laporan & Agregasi Database</h5>
+          <button class="btn btn-sm btn-primary" onclick="loadLaporan()">Muat Ulang Laporan</button>
+        </div>
+
+        <div class="row g-4 mb-4">
+          <div class="col-md-7">
+            <div class="card h-100">
+              <div class="card-header">Rekapitulasi Pembayaran (GROUP BY Status & Metode)</div>
+              <div class="card-body">
+                <table class="table table-bordered table-sm mb-0">
+                  <thead>
+                    <tr>
+                      <th>Status Bayar</th>
+                      <th>Metode Bayar</th>
+                      <th>Jumlah Transaksi</th>
+                      <th>Total Nominal</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tbodyRekapBayar"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="col-md-5">
+            <div class="card h-100">
+              <div class="card-header">Rekap Ketersediaan Unit Kamar</div>
+              <div class="card-body">
+                <table class="table table-bordered table-sm mb-0">
+                  <thead>
+                    <tr>
+                      <th>Status Unit</th>
+                      <th>Total Kamar</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tbodyRekapKamar"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">Top 10 Properti Berdasarkan Total Pendapatan Sewa</div>
+          <div class="card-body">
+            <table class="table table-striped table-bordered mb-0">
+              <thead>
+                <tr>
+                  <th>Peringkat</th>
+                  <th>ID Properti</th>
+                  <th>Nama Properti</th>
+                  <th>Tipe</th>
+                  <th>Total Penyewaan</th>
+                  <th>Total Pendapatan</th>
+                </tr>
+              </thead>
+              <tbody id="tbodyTopProperti"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
