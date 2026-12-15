@@ -25,7 +25,7 @@ def get_db_connection():
 # 1. VERSI RENTAN (String Concatenation - JANGAN DIPAKAI DI PRODUKSI)
 def login_rentan(email_input: str, password_input: str):
     conn = get_db_connection()
-    cursor = conn.cursor()
+    cursor = conn.cursor(buffered=True)
     query = (
         f"SELECT id_pengguna, nama, email, role FROM pengguna "
         f"WHERE email = '{email_input}' AND kata_sandi = '{password_input}'"
@@ -51,7 +51,8 @@ def login_aman(email_input: str, password_input: str, cek_validasi: bool = True)
         "WHERE email = %s AND kata_sandi = %s"
     )
     cursor.execute(query, (email_input, password_input))
-    user = cursor.fetchone()
+    rows = cursor.fetchall()
+    user = rows[0] if rows else None
     cursor.close()
     conn.close()
 
