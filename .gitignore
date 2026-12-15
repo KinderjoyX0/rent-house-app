@@ -1,4 +1,7 @@
-﻿.env
+﻿# JMeter test credentials
+jmeter/test-data/login_users.csv
+jmeter/results/
+.env
 venv/
 __pycache__/
 *.pyc
